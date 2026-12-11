@@ -22,12 +22,28 @@ modules = {}
 for mid in args.module or [p.parent.name for p in args.root.glob("*/manifest.json")]:
     folder = args.root / mid
     m = json.loads((folder / "manifest.json").read_text())
-    payload = {
-        p.relative_to(folder / "dist").as_posix(): p.read_bytes()
-        for subtree in ("bin", "ui")
-        for p in (folder / "dist" / subtree).rglob("*")
-        if p.is_file()
-    }
+    dist = folder / "dist"
+    payload = {}
+    if dist.is_symlink() or (dist / "ui").is_symlink():
+        raise ValueError(f"Unexpected build directory symlink in {mid}")
+    for path in (dist / "ui").rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"Unexpected symlink in {mid} UI: {path.name}")
+        if path.is_file():
+            raw = path.read_bytes()
+            if path.suffix in (".py", ".pyc", ".pyo") or (raw.startswith(b"#!") and b"python" in raw[:256].split(b"\n", 1)[0]):
+                raise ValueError(f"Unexpected Python file in {mid} UI: {path.name}")
+            payload[path.relative_to(dist).as_posix()] = raw
+    if m.get("service"):
+        if m["service"] != "bin/server":
+            raise ValueError(f"Unsupported service path in {mid}")
+        server = dist / "bin/server"
+        if server.is_symlink() or server.parent.is_symlink():
+            raise ValueError(f"Unexpected service symlink in {mid}")
+        raw = server.read_bytes()
+        if not raw.startswith(b"\x7fELF"):
+            raise ValueError(f"Build the native {mid} server first")
+        payload["bin/server"] = raw
     for filename in ("LICENSE", "NOTICE"):
         payload[filename] = (folder / filename).read_bytes()
     assert "ui/index.js" in payload, "Build module UI first"

@@ -22,12 +22,38 @@ modules = {}
 for mid in args.module or [p.parent.name for p in args.root.glob("*/manifest.json")]:
     folder = args.root / mid
     m = json.loads((folder / "manifest.json").read_text())
-    payload = {
-        p.relative_to(folder / "dist").as_posix(): p.read_bytes()
-        for subtree in ("bin", "ui")
-        for p in (folder / "dist" / subtree).rglob("*")
-        if p.is_file()
-    }
+    dist = folder / "dist"
+    payload = {}
+    if dist.is_symlink() or (dist / "ui").is_symlink():
+        raise ValueError(f"Unexpected build directory symlink in {mid}")
+    for path in (dist / "ui").rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"Unexpected symlink in {mid} UI: {path.name}")
+        if path.is_file():
+            raw = path.read_bytes()
+            if path.suffix in (".py", ".pyc", ".pyo") or (raw.startswith(b"#!") and b"python" in raw[:256].split(b"\n", 1)[0]):
+                raise ValueError(f"Unexpected Python file in {mid} UI: {path.name}")
+            payload[path.relative_to(dist).as_posix()] = raw
+    entrypoints = [m[field] for field in ("service", "operations") if m.get(field)]
+    if entrypoints:
+        if any(path != "bin/server" for path in entrypoints):
+            raise ValueError(f"Unsupported executable path in {mid}")
+        server = dist / "bin/server"
+        if server.is_symlink() or server.parent.is_symlink():
+            raise ValueError(f"Unexpected executable symlink in {mid}")
+        raw = server.read_bytes()
+        if len(raw) < 64 or raw[:7] != b"\x7fELF\x02\x01\x01" or int.from_bytes(raw[16:18], "little") not in (2, 3):
+            raise ValueError(f"Build the native {mid} server first")
+        machine = int.from_bytes(raw[18:20], "little")
+        architecture = {62: "amd64", 183: "arm64"}.get(machine)
+        if architecture is None or m["architecture"] != architecture:
+            raise ValueError(f"The {mid} server does not match the manifest architecture")
+        payload["bin/server"] = raw
+    if mid == "cloud-sync":
+        source = folder / "tools/authorize.go"
+        if source.is_symlink() or source.parent.is_symlink():
+            raise ValueError("Unexpected Cloud Sync authorization tool symlink")
+        payload["backend/authorize.go"] = source.read_bytes()
     for filename in ("LICENSE", "NOTICE"):
         payload[filename] = (folder / filename).read_bytes()
     assert "ui/index.js" in payload, "Build module UI first"

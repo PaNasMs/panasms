@@ -6,6 +6,7 @@ import json
 import os
 import re
 from pathlib import Path
+import signal
 import shlex
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import tempfile
 from urllib.parse import urlsplit
 import urllib.request
 
+from ci import interrupted, run_check
 from release import release_arguments, require, verify_release
 
 
@@ -106,8 +108,8 @@ def main():
                                               cwd=args.frontend, text=True)
             require(not pending, "Local-login test inputs differ from the signed frontend checkout")
             with browser_endpoint(args.ssh_target, os.environ["PANASMS_E2E_URL"], args.version, args.listener_url):
-                subprocess.run(["npm", "run", "test:e2e"], cwd=args.frontend, stdout=sys.stderr,
-                               check=True, timeout=150)
+                run_check(["npm", "run", "test:e2e"], args.frontend, os.environ.copy(),
+                          stdout=sys.stderr, timeout=150)
             return {"frontend": sha}
 
         run("installed-nas", host)
@@ -117,4 +119,5 @@ def main():
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupted)
     sys.exit(main())

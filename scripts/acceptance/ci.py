@@ -43,8 +43,12 @@ def browser_harness(frontend, revision, temp):
     return directory, harness
 
 
-def run_check(command, cwd, env, timeout=480):
-    with subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True) as process:
+def interrupted(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+def run_check(command, cwd, env, timeout=480, stdout=None):
+    with subprocess.Popen(command, cwd=cwd, env=env, stdout=stdout, start_new_session=True) as process:
         try:
             code = process.wait(timeout=timeout)
             if code:
@@ -195,7 +199,5 @@ def main():
 
 
 if __name__ == "__main__":
-    def interrupted(signum, frame):
-        raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, interrupted)
     main()

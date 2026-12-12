@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -46,7 +47,10 @@ def main():
     parser.add_argument("--ssh-target", required=True, help="Preconfigured SSH hostname or user@hostname")
     parser.add_argument("--frontend", type=Path, required=True,
                         help="Frontend checkout at the signed commit with npm dependencies installed")
+    parser.add_argument("--registry-sha256", help="Pre-upgrade digest of the installed module registry")
     args = parser.parse_args()
+    if args.registry_sha256 and not re.fullmatch(r"[a-f0-9]{64}", args.registry_sha256):
+        parser.error("--registry-sha256 must be a lowercase SHA-256 digest")
     checks = {}
 
     def run(name, action):
@@ -63,11 +67,15 @@ def main():
         def host():
             baseline = json.loads(Path(__file__).with_name("nas-routes.json").read_text())
             cmd = shlex.join(["sudo", "-n", "python3", "-", json.dumps(release), json.dumps(baseline)])
-            with Path(__file__).with_name("nas-host.py").open("rb") as script:
+            with Path(__file__).with_name("nas_host.py").open("rb") as script:
                 result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                                          "-o", "ConnectTimeout=10", "--", args.ssh_target, cmd],
                                         stdin=script, stdout=subprocess.PIPE, timeout=90, check=True)
-            return json.loads(result.stdout)
+            installed = json.loads(result.stdout)
+            if args.registry_sha256:
+                require(installed["registrySha256"] == args.registry_sha256,
+                        "Installed module registry differs from the pre-upgrade baseline")
+            return installed
 
         def browser():
             for variable in ("PANASMS_E2E_URL", "PANASMS_E2E_USERNAME", "PANASMS_E2E_PASSWORD"):

@@ -9,6 +9,8 @@ import re
 import subprocess
 import tarfile
 
+from nas_host import PRODUCT_DIRECTORIES, check_interpreter, check_payload_path
+
 
 def require(condition, message):
     if not condition:
@@ -31,17 +33,24 @@ def package_binaries(package, paths):
     with subprocess.Popen(["dpkg-deb", "--fsys-tarfile", package], stdout=subprocess.PIPE) as process:
         with process.stdout, tarfile.open(fileobj=process.stdout, mode="r|") as archive:
             for member in archive:
-                path = "/" + member.name.removeprefix("./")
-                if path.startswith("/usr/lib/panasms/") and path.endswith((".py", ".pyc")):
-                    raise ValueError("Python runtime payload: " + path)
-                if path in paths:
-                    require(member.isfile() and path not in result, "Invalid binary entry: " + path)
-                    with archive.extractfile(member) as binary:
-                        require(binary.read(4) == b"\x7fELF", "Expected ELF: " + path)
-                        digest = hashlib.sha256(b"\x7fELF")
+                path = Path("/") / member.name
+                if not any(path.is_relative_to(directory) for directory in PRODUCT_DIRECTORIES):
+                    continue
+                check_payload_path(path)
+                expected_binary = str(path) in paths
+                if expected_binary:
+                    require(member.isfile() and str(path) not in result, "Invalid binary entry: " + str(path))
+                if not member.isfile():
+                    continue
+                with archive.extractfile(member) as binary:
+                    prefix = binary.read(256)
+                    check_interpreter(path, prefix)
+                    if expected_binary:
+                        require(prefix.startswith(b"\x7fELF"), "Expected ELF: " + str(path))
+                        digest = hashlib.sha256(prefix)
                         for block in iter(lambda: binary.read(1 << 20), b""):
                             digest.update(block)
-                        result[path] = digest.hexdigest()
+                        result[str(path)] = digest.hexdigest()
         require(process.wait() == 0, "Failed to read " + package.name)
     require(result.keys() == paths, "Missing native binaries in " + package.name)
     return result

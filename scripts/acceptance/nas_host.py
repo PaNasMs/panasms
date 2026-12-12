@@ -30,7 +30,30 @@ def inspect_routes(baseline):
     return {key: len(inventory[key]) for key in baseline}
 
 
-def inspect_hooks():
+PRODUCT_DIRECTORIES = (Path("/usr/lib/panasms"), Path("/usr/lib/panasms-cooling"))
+
+
+def check_payload_path(path):
+    require(path.suffix not in (".py", ".pyc", ".pyo") and "__pycache__" not in path.parts,
+            "Python runtime payload: " + str(path))
+
+
+def check_interpreter(path, prefix):
+    first_line = prefix.split(b"\n", 1)[0]
+    if first_line.startswith(b"#!") and re.search(rb"\bpython(?:[23](?:\.\d+)*)?\b", first_line):
+        raise ValueError("Python interpreter in " + str(path))
+
+
+def inspect_payload(directories):
+    for directory in directories:
+        for path in directory.rglob("*"):
+            check_payload_path(path)
+            if path.is_file() and not path.is_symlink():
+                with path.open("rb") as stream:
+                    check_interpreter(path, stream.readline(256))
+
+
+def inspect_hooks(prefix=Path("/")):
     roots = {
         "/etc/systemd/system": ("panasms-*.service", "panasms-*.timer", "panasms-*.service.d/*.conf"),
         "/usr/lib/systemd/system": ("panasms-*.service", "panasms-*.timer"),
@@ -44,11 +67,13 @@ def inspect_hooks():
     retired = re.compile(r"/usr/lib/panasms/management|(?:^|[\s=/])python(?:[23](?:\.\d+)*)?(?:$|\s)")
     for root, patterns in roots.items():
         for pattern in patterns:
-            for path in Path(root).glob(pattern):
+            for path in (prefix / root.lstrip("/")).glob(pattern):
                 if not path.is_file():
                     continue
                 count += 1
-                for line in path.read_text().splitlines():
+                content = path.read_bytes()
+                check_interpreter(path, content[:256])
+                for line in content.decode().splitlines():
                     if not line.lstrip().startswith("#"):
                         require(not retired.search(line), "Retired runtime in " + str(path))
     require(count, "No installed PaNasMs unit or hook found")
@@ -87,8 +112,7 @@ def inspect(expected, baseline):
     require(not subprocess.check_output(["dpkg", "--audit"]).strip(), "dpkg audit reported problems")
     for name, checksum in expected["binaries"][arch].items():
         require(digest(Path(name)) == checksum, "Installed file differs from signed package: " + name)
-    product = Path("/usr/lib/panasms")
-    require(not any(product.rglob("*.py")) and not any(product.rglob("*.pyc")), "Python runtime payload remains")
+    inspect_payload(PRODUCT_DIRECTORIES)
     units = ["panasms-core", "panasms-agent"]
     if arch == "arm64":
         units.append("panasms-cooling")

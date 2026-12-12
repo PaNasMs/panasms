@@ -47,7 +47,7 @@ class ReleaseAcceptanceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "pre-install.json"
             checks = {"build": {"status": "passed", "details": {"browserPassed": False}},
-                      "disposable-vm": {"status": "passed"}}
+                      "disposable-vm": {"status": "passed", "details": {"baseline": {"architecture": "amd64"}}}}
             run.private_report(path, {"status": "candidate-passed", "candidate": "first", "runner": run.runner_digest(), "checks": checks})
             with self.assertRaisesRegex(ValueError, "match"):
                 run.reuse_candidate(path, "second")
@@ -56,6 +56,8 @@ class ReleaseAcceptanceTest(unittest.TestCase):
             checks["browser-fixture"] = {"status": "passed"}
             run.private_report(path, {"status": "candidate-passed", "candidate": "first", "runner": run.runner_digest(), "checks": checks})
             self.assertEqual(run.reuse_candidate(path, "first"), checks)
+            with self.assertRaisesRegex(ValueError, "architecture"):
+                run.reuse_candidate(path, "first", "arm64")
             path.chmod(0o666)
             with self.assertRaisesRegex(ValueError, "permissions"):
                 run.reuse_candidate(path, "first")

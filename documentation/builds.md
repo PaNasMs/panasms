@@ -183,7 +183,8 @@ For a new candidate, add `--candidate-only` before installation. It verifies
 the signed build and finishes the disposable VM matrix first. After installation
 use `--candidate-report "$PRE_INSTALL_REPORT"` with a different output path.
 The final report reuses that specific candidate's results and runs the physical
-checks. A single invocation without either option exercises all stages.
+checks. With `preserve-registry`, the pre-install phase records the NAS module
+registry digest and the installed phase compares it after the update. A single invocation without either option exercises all stages.
 
 The site file is private JSON. For example:
 
@@ -197,6 +198,7 @@ The site file is private JSON. For example:
   },
   "nas": {
     "ssh-target": "acceptance-nas",
+    "preserve-registry": true,
     "frontend": "/srv/acceptance/frontend",
     "credentials": "/srv/acceptance/nas.env"
   }

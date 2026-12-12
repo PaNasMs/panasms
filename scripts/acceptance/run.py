@@ -88,7 +88,7 @@ def runner_digest():
     return digest.hexdigest()
 
 
-def reuse_candidate(report, identity):
+def reuse_candidate(report, identity, architecture="amd64"):
     with report.open() as stream:
         mode = os.fstat(stream.fileno())
         require(stat.S_ISREG(mode.st_mode) and mode.st_uid == os.getuid() and not mode.st_mode & 0o022,
@@ -102,6 +102,11 @@ def reuse_candidate(report, identity):
     if not checks["build"]["details"]["browserPassed"]:
         required.append("browser-fixture")
     require(all(checks[name]["status"] == "passed" for name in required), "Incomplete candidate evidence")
+    require(checks["disposable-vm"]["details"]["baseline"]["architecture"] == architecture,
+            "Candidate VM architecture does not match the site")
+    if "pre-install-registry" in checks:
+        require(checks["pre-install-registry"]["status"] == "passed", "Missing pre-install registry evidence")
+        required.append("pre-install-registry")
     return {name: checks[name] for name in required}
 
 
@@ -172,7 +177,7 @@ def main():
         identity = hashlib.sha256(json.dumps(entry, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         result["candidate"] = identity
         if args.candidate_report:
-            reused = check("candidate-report", lambda: reuse_candidate(args.candidate_report, identity))
+            reused = check("candidate-report", lambda: reuse_candidate(args.candidate_report, identity, vm.get("arch", "amd64")))
             if reused:
                 checks["candidate-report"]["details"] = {"candidate": identity}
                 checks.update(reused)
@@ -199,11 +204,26 @@ def main():
                 if key in vm:
                     vm_args.extend(["--" + key, str(vm[key])])
             check("disposable-vm", lambda: child("vm.py", vm_args, clean_env))
+        if args.candidate_only and nas.get("preserve-registry"):
+            def registry():
+                output = subprocess.check_output(["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                    "-o", "ConnectTimeout=10", "--", nas["ssh-target"],
+                    "sudo -n sha256sum /var/lib/panasms-modules/registry.json"], text=True, timeout=30)
+                digest = output.split()[0]
+                require(re.fullmatch(r"[a-f0-9]{64}", digest), "Missing old registry digest")
+                return {"target": nas["ssh-target"], "sha256": digest}
+            check("pre-install-registry", registry)
         if not args.candidate_only:
             nas_args = ["--manifest", args.manifest, "--keyring", args.keyring, "--version", args.version,
                         "--backend-sha", args.backend_sha, "--packages", args.packages,
                         "--ssh-target", nas["ssh-target"], "--frontend", nas["frontend"]]
-            check("physical-nas", lambda: child("nas.py", nas_args, live_environment(nas.get("credentials"))))
+            def physical():
+                if args.candidate_report and nas.get("preserve-registry"):
+                    before = checks["pre-install-registry"]["details"]
+                    require(before["target"] == nas["ssh-target"], "Pre-install registry belongs to another NAS")
+                    nas_args.extend(["--registry-sha256", before["sha256"]])
+                return child("nas.py", nas_args, live_environment(nas.get("credentials")))
+            check("physical-nas", physical)
     result["status"] = "passed" if all(c["status"] == "passed" for c in checks.values()) else "failed"
     if args.candidate_only and result["status"] == "passed":
         result["status"] = "candidate-passed"

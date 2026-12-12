@@ -102,7 +102,7 @@ def reuse_candidate(report, identity, architecture="amd64"):
     if not checks["build"]["details"]["browserPassed"]:
         required.append("browser-fixture")
     require(all(checks[name]["status"] == "passed" for name in required), "Incomplete candidate evidence")
-    require(checks["disposable-vm"]["details"]["baseline"]["architecture"] == architecture,
+    require(checks["disposable-vm"]["details"]["checks"]["baseline"]["architecture"] == architecture,
             "Candidate VM architecture does not match the site")
     if "pre-install-registry" in checks:
         require(checks["pre-install-registry"]["status"] == "passed", "Missing pre-install registry evidence")

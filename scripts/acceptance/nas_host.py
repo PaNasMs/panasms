@@ -103,19 +103,33 @@ def inspect_compatibility(registry, arch, version):
     return {"core": core, "installedConstraints": len(registry), "officialCatalogEntries": len(official)}
 
 
-def inspect(expected, baseline):
+def installed_services(expected, arch):
+    units = ["panasms-core", "panasms-agent"]
+    cooling = False
+    for package in ["panasms-prototype"] + (["panasms-cooling"] if arch == "arm64" else []):
+        result = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Eflag} ${db:Status-Status} ${Version}", package],
+                                capture_output=True, text=True)
+        if package == "panasms-cooling" and (result.returncode == 1 or (
+                result.returncode == 0 and result.stdout.split()[:2] in (["ok", "config-files"], ["ok", "not-installed"]))):
+            continue
+        result.check_returncode()
+        require(result.stdout == "ok installed " + expected["version"], "Unexpected package state: " + package)
+        if package == "panasms-cooling":
+            cooling = True
+            units.append(package)
+    for name, checksum in expected["binaries"][arch].items():
+        if not cooling and name.startswith("/usr/lib/panasms-cooling/"):
+            continue
+        require(digest(Path(name)) == checksum, "Installed file differs from signed package: " + name)
+    return units
+
+
+def inspect(expected, baseline, listener):
     arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
     require(arch in expected["binaries"], "Unsupported installed architecture")
-    for package in ["panasms-prototype"] + (["panasms-cooling"] if arch == "arm64" else []):
-        status = subprocess.check_output(["dpkg-query", "-W", "-f=${Status} ${Version}", package], text=True)
-        require(status == "install ok installed " + expected["version"], "Unexpected version: " + package)
+    units = installed_services(expected, arch)
     require(not subprocess.check_output(["dpkg", "--audit"]).strip(), "dpkg audit reported problems")
-    for name, checksum in expected["binaries"][arch].items():
-        require(digest(Path(name)) == checksum, "Installed file differs from signed package: " + name)
     inspect_payload(PRODUCT_DIRECTORIES)
-    units = ["panasms-core", "panasms-agent"]
-    if arch == "arm64":
-        units.append("panasms-cooling")
     modules = Path("/var/lib/panasms-modules")
     registry = json.loads((modules / "registry.json").read_bytes())
     for name, module in registry.items():
@@ -125,7 +139,7 @@ def inspect(expected, baseline):
             units.append("panasms-module-" + name)
     for unit in units:
         subprocess.run(["systemctl", "is-active", "--quiet", unit + ".service"], check=True)
-    with urllib.request.urlopen("http://127.0.0.1/api/v1/health", timeout=10) as response:
+    with urllib.request.urlopen(listener.rstrip("/") + "/api/v1/health", timeout=10) as response:
         health = json.load(response)
     require(health["status"] == "ok" and health["version"] == expected["version"], "Core health mismatch")
     return {"architecture": arch, "version": expected["version"], "registeredModules": len(registry),
@@ -135,4 +149,4 @@ def inspect(expected, baseline):
 
 
 if __name__ == "__main__":
-    print(json.dumps(inspect(json.loads(sys.argv[1]), json.loads(sys.argv[2]))))
+    print(json.dumps(inspect(json.loads(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3])))

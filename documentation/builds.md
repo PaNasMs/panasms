@@ -218,11 +218,16 @@ The NAS SSH account needs access to the installed-state probe via noninteractive
 sudo. Give the Playwright account the lowest panel role that can read its own
 profile. Set `PANASMS_E2E_URL`, `PANASMS_E2E_USERNAME` and
 `PANASMS_E2E_PASSWORD` in the runner environment or in the owner-only file
-named by `credentials`. Keep that file outside Git and CI artifacts. The NAS
+named by `credentials`. Set `nas.listener-url` to the actual panel origin if
+the web server uses HTTPS or a different port, such as `http://127.0.0.1:8080`.
+Use a trusted HTTPS browser URL or the local SSH forward for HTTP. Keep that file outside Git and CI artifacts. The NAS
 stage verifies installed files, services and a login, reload and logout.
 
 Each release run checks the signature, hashes, source commits and the associated
 hosted CI attempt. It reuses passing browser evidence from that build. For an
 older build without the browser job it runs the packaged amd64 browser fixture
-locally using Docker. The private JSON report records each environment separately.
+locally using Docker. Use a full frontend clone for historical release tests.
+The locked 0.2.38 frontend predates the synthetic update and confirmation tests.
+It uses a pinned login fixture against the packaged application and records the
+two absent fixtures as inapplicable. The private JSON report records each environment separately.
 An incomplete or failed check keeps the release from passing acceptance.

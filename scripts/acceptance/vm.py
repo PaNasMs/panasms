@@ -33,7 +33,7 @@ def isolated(config):
             require(re.fullmatch(r"[\w.-]+:[\w./-]+|none", volume) and ".." not in volume,
                     "Only storage-managed guest disks are supported")
         require(not key.startswith(("hostpci", "usb", "virtiofs", "hookscript", "args",
-                                    "parallel", "rng")) and
+                                    "parallel", "rng", "ivshmem")) and
                 (not key.startswith("serial") or value == "socket"),
                 f"Unsupported host device {key}")
 
@@ -68,6 +68,7 @@ class Proxmox:
         raise TimeoutError("Guest scenario exceeded 20 minutes")
 
     def start(self, vm):
+        isolated(read_config(self.output("qm", "config", vm)))
         self.output("qm", "start", vm)
         deadline = time.monotonic() + 360
         while time.monotonic() < deadline:

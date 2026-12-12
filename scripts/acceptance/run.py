@@ -213,10 +213,15 @@ def main():
                 require(re.fullmatch(r"[a-f0-9]{64}", digest), "Missing old registry digest")
                 return {"target": nas["ssh-target"], "sha256": digest}
             check("pre-install-registry", registry)
-        if not args.candidate_only:
+        if args.candidate_report and not reused:
+            checks["physical-nas"] = {"status": "skipped", "reason": "Candidate evidence failed verification"}
+        elif not args.candidate_only:
             nas_args = ["--manifest", args.manifest, "--keyring", args.keyring, "--version", args.version,
                         "--backend-sha", args.backend_sha, "--packages", args.packages,
                         "--ssh-target", nas["ssh-target"], "--frontend", nas["frontend"]]
+            if nas.get("listener-url"):
+                nas_args.extend(["--listener-url", nas["listener-url"]])
+
             def physical():
                 if args.candidate_report and nas.get("preserve-registry"):
                     before = checks["pre-install-registry"]["details"]

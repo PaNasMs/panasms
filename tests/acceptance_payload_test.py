@@ -56,3 +56,56 @@ class PayloadAcceptanceTest(unittest.TestCase):
             inspect_hooks(self.root)
         hook.write_text("#!/bin/sh\n# Migrated from /usr/bin/python3\nexit 0\n")
         self.assertEqual(inspect_hooks(self.root), 1)
+
+
+class InstalledSiteTest(unittest.TestCase):
+    def test_optional_arm64_cooling(self):
+        from unittest.mock import patch
+        from nas_host import installed_services
+
+        binary = "/usr/lib/panasms/panasms-core"
+        cooling = "/usr/lib/panasms-cooling/panasms-cooling"
+        expected = {"version": "1", "binaries": {"arm64": {binary: "ab", cooling: "cd"}}}
+        for rc, status, present in [(1, "", False), (0, "ok config-files 0", False), (0, "ok installed 1", True)]:
+            with self.subTest(status=status):
+                def query(args, **kw):
+                    if args[-1] == "panasms-cooling":
+                        return subprocess.CompletedProcess(args, rc, status)
+                    return subprocess.CompletedProcess(args, 0, "ok installed 1")
+
+                with patch("nas_host.subprocess.run", side_effect=query), patch("nas_host.digest",
+                        side_effect=lambda path: expected["binaries"]["arm64"][str(path)]) as hashes:
+                    units = installed_services(expected, "arm64")
+                self.assertEqual("panasms-cooling" in units, present)
+                self.assertEqual([str(call.args[0]) for call in hashes.call_args_list],
+                                 [binary, cooling] if present else [binary])
+
+        with patch("nas_host.subprocess.run", side_effect=[
+                subprocess.CompletedProcess([], 0, "ok installed 1"),
+                subprocess.CompletedProcess([], 0, "ok unpacked 1")]):
+            with self.assertRaisesRegex(ValueError, "Unexpected package state"):
+                installed_services(expected, "arm64")
+
+    def test_browser_and_ssh_listener_origins(self):
+        from io import BytesIO
+        from unittest.mock import patch
+        from nas import browser_endpoint
+
+        for browser, listener, forwarding in [
+                ("http://127.0.0.1:18619", "http://127.0.0.1:8080", "127.0.0.1:18619:127.0.0.1:8080"),
+                ("https://[::1]:18619", "https://[::1]:8443", "[::1]:18619:[::1]:8443"),
+                ("https://nas.example:8443", "https://nas.example:8443", None)]:
+            with self.subTest(browser=browser):
+                with patch("nas.subprocess.run") as ssh, patch("nas.urllib.request.urlopen",
+                        return_value=BytesIO(b'{"version":"1","status":"ok"}')) as health:
+                    with browser_endpoint("physical-nas", browser, "1", listener):
+                        pass
+                health.assert_called_once_with(browser + "/api/v1/health", timeout=10)
+                if forwarding:
+                    self.assertIn(forwarding, ssh.call_args_list[0].args[0])
+                    self.assertEqual(ssh.call_count, 2)
+                else:
+                    ssh.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "scheme"):
+            with browser_endpoint("nas", "http://127.0.0.1:18619", "1", "https://nas.example"):
+                pass

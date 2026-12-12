@@ -16,20 +16,33 @@ import urllib.request
 from release import release_arguments, require, verify_release
 
 
-@contextmanager
-def browser_endpoint(target, url, version):
+def origin(url):
     endpoint = urlsplit(url)
-    require(not endpoint.username and not endpoint.password and not endpoint.query and not endpoint.fragment,
-            "Expected an endpoint URL without credentials or query parameters")
-    require(endpoint.scheme == "https" or (endpoint.scheme == "http" and endpoint.hostname == "127.0.0.1"
-            and endpoint.port and endpoint.port > 1023), "Use HTTPS or a loopback SSH forward on a private port")
+    require(endpoint.scheme in ("http", "https") and endpoint.hostname and endpoint.path in ("", "/")
+            and endpoint.username is None and endpoint.password is None and not endpoint.query and not endpoint.fragment,
+            "Expected an HTTP(S) origin without credentials, path or query parameters")
+    require(endpoint.port is None or endpoint.port > 0, "Invalid listener port")
+    return endpoint
+
+
+@contextmanager
+def browser_endpoint(target, url, version, listener):
+    endpoint = origin(url)
+    destination = origin(listener)
+    tunnel = endpoint.hostname in ("127.0.0.1", "::1", "localhost")
+    require(endpoint.scheme == "https" or tunnel, "Use HTTPS or a loopback SSH forward on a private port")
+    if tunnel:
+        require(endpoint.scheme == destination.scheme and endpoint.port and endpoint.port > 1023,
+                "Loopback browser origin must use a private port and the NAS listener scheme")
     with tempfile.TemporaryDirectory(prefix="panasms-e2e-ssh-") as directory:
         socket = str(Path(directory) / "control")
         ssh = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10"]
-        tunnel = endpoint.scheme == "http"
         if tunnel:
+            local = "[::1]" if endpoint.hostname == "::1" else "127.0.0.1"
+            host = f"[{destination.hostname}]" if ":" in destination.hostname else destination.hostname
+            port = destination.port or (443 if destination.scheme == "https" else 80)
             subprocess.run([*ssh, "-S", socket, "-M", "-fNT", "-o", "ExitOnForwardFailure=yes",
-                            "-L", f"127.0.0.1:{endpoint.port}:127.0.0.1:80", "--", target], check=True)
+                            "-L", f"{local}:{endpoint.port}:{host}:{port}", "--", target], check=True)
         try:
             with urllib.request.urlopen(url.rstrip("/") + "/api/v1/health", timeout=10) as response:
                 health = json.load(response)
@@ -48,7 +61,13 @@ def main():
     parser.add_argument("--frontend", type=Path, required=True,
                         help="Frontend checkout at the signed commit with npm dependencies installed")
     parser.add_argument("--registry-sha256", help="Pre-upgrade digest of the installed module registry")
+    parser.add_argument("--listener-url", default="http://127.0.0.1:80",
+                        help="Panel HTTP(S) listener origin as reached from the NAS")
     args = parser.parse_args()
+    try:
+        origin(args.listener_url)
+    except ValueError as error:
+        parser.error(str(error))
     if args.registry_sha256 and not re.fullmatch(r"[a-f0-9]{64}", args.registry_sha256):
         parser.error("--registry-sha256 must be a lowercase SHA-256 digest")
     checks = {}
@@ -66,7 +85,7 @@ def main():
     if release:
         def host():
             baseline = json.loads(Path(__file__).with_name("nas-routes.json").read_text())
-            cmd = shlex.join(["sudo", "-n", "python3", "-", json.dumps(release), json.dumps(baseline)])
+            cmd = shlex.join(["sudo", "-n", "python3", "-", json.dumps(release), json.dumps(baseline), args.listener_url])
             with Path(__file__).with_name("nas_host.py").open("rb") as script:
                 result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                                          "-o", "ConnectTimeout=10", "--", args.ssh_target, cmd],
@@ -86,7 +105,7 @@ def main():
             pending = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all", "--", *files],
                                               cwd=args.frontend, text=True)
             require(not pending, "Local-login test inputs differ from the signed frontend checkout")
-            with browser_endpoint(args.ssh_target, os.environ["PANASMS_E2E_URL"], args.version):
+            with browser_endpoint(args.ssh_target, os.environ["PANASMS_E2E_URL"], args.version, args.listener_url):
                 subprocess.run(["npm", "run", "test:e2e"], cwd=args.frontend, stdout=sys.stderr,
                                check=True, timeout=150)
             return {"frontend": sha}

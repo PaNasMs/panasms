@@ -33,3 +33,9 @@ __pycache__/
 
 !/LICENSING.md
 !/LICENSING-PROPOSAL.md
+
+!/scripts/acceptance/
+/scripts/acceptance/*
+!/scripts/acceptance/*.py
+!/scripts/acceptance/ci-container.sh
+!/scripts/acceptance/nas-routes.json

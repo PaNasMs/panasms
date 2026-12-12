@@ -167,3 +167,50 @@ jobs:
           printf '### PaNasMs %s\n\n' "$ARCHITECTURE" >> "$GITHUB_STEP_SUMMARY"
           printf 'Tests passed. Download the artifact for Debian packages, SHA256SUMS and the source manifest.\n\n' >> "$GITHUB_STEP_SUMMARY"
           printf 'Successful main/tag builds are imported into the signed update channel; no NAS is updated by CI.\n' >> "$GITHUB_STEP_SUMMARY"
+
+  browser-acceptance:
+    name: Browser acceptance
+    needs: [resolve, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: PaNasMs/panasms
+          ref: ${{ needs.resolve.outputs.build }}
+          path: build-tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: PaNasMs/frontend
+          ref: ${{ needs.resolve.outputs.frontend }}
+          path: frontend
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: panasms-debian13-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: packages
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install browser test dependencies
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Test packaged local login, operation confirmations and system updates
+        run: |
+          python3 build-tools/scripts/acceptance/ci.py --frontend frontend --package packages/panasms-prototype_*_amd64.deb --report browser-acceptance.json --trace-dir fixture-traces
+      - name: Upload browser acceptance results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            browser-acceptance.json
+            fixture-traces/*.zip
+          retention-days: 30
+          if-no-files-found: warn

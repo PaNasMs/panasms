@@ -53,3 +53,8 @@
   behavior. Report build/deployment failures and untested cases honestly.
 - Respect explicit requests to discuss only, defer deployment or pause work.
   Preserve unrelated changes and never publish private documentation or secrets.
+
+- Use the automated acceptance checks in [the build guide](documentation/builds.md)
+  for pull requests and installed Testing candidates. Reuse the report for the
+  exact candidate. Inspect a failed scenario or an explicitly uncovered case
+  before repeating a browser or host test manually.

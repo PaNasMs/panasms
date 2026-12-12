@@ -157,3 +157,77 @@ Module PR workflows intentionally skip the tag-only `release` job. After checkin
 the workflow condition, pass `--allow-skipped-check release` for that exact job.
 This exception never allows cancelled, failed or pending jobs and still requires
 successful checks; do not use it for tests or architecture builds.
+
+## Release acceptance
+
+The shared build runs the Go contract, PAM, race and frontend unit suites on
+amd64 and arm64. Its browser job uses the packaged application and a disposable
+local PAM account. Synthetic browser cases cover rejected operations and update
+screens in English, Russian and Ukrainian. Read the job report before reproducing
+a failure. Keep authenticated NAS browser artifacts on the acceptance host.
+
+After installing a signed Testing candidate, run the following command on the
+acceptance host. Use the channel manifest, detached signature and packages for
+that version in the same directory. The trusted keyring comes from the backend
+checkout. Use a clean frontend checkout at the signed commit with its locked npm
+dependencies and Playwright Chromium installed.
+
+```sh
+python3 scripts/acceptance/run.py --site "$SITE" --report "$REPORT" \
+  --manifest "$PACKAGES/testing.json" --packages "$PACKAGES" \
+  --keyring "$BACKEND/packaging/panasms-updates.gpg" \
+  --version "$VERSION" --backend-sha "$BACKEND_SHA"
+```
+
+For a new candidate, add `--candidate-only` before installation. It verifies
+the signed build and finishes the disposable VM matrix first. After installation
+use `--candidate-report "$PRE_INSTALL_REPORT"` with a different output path.
+The final report reuses that specific candidate's results and runs the physical
+checks. With `preserve-registry`, the pre-install phase records the NAS module
+registry digest and the installed phase compares it after the update. A single invocation without either option exercises all stages.
+
+The site file is private JSON. For example:
+
+```json
+{
+  "vm": {
+    "pve": "acceptance-lab",
+    "template": 200,
+    "snapshot": "pre-upgrade",
+    "baseline-dir": "/srv/acceptance/previous-release"
+  },
+  "nas": {
+    "ssh-target": "acceptance-nas",
+    "preserve-registry": true,
+    "frontend": "/srv/acceptance/frontend",
+    "credentials": "/srv/acceptance/nas.env"
+  }
+}
+```
+
+The Proxmox SSH account needs permission to clone the named snapshot, attach a
+local ISO, and manage its new VM. The snapshot needs disconnected NICs, managed
+disks, a working guest agent, an old PaNasMs installation, an enabled module and
+a local administrator. The optional baseline directory holds a trusted previous
+core package and any offline distribution dependencies. The test restores its
+own clone between interruption and normal upgrade, checks rollback, user data,
+module services and package state, then removes the clone. The optional
+`ssh-config` field selects a local SSH configuration.
+
+The NAS SSH account needs access to the installed-state probe via noninteractive
+sudo. Give the Playwright account the lowest panel role that can read its own
+profile. Set `PANASMS_E2E_URL`, `PANASMS_E2E_USERNAME` and
+`PANASMS_E2E_PASSWORD` in the runner environment or in the owner-only file
+named by `credentials`. Set `nas.listener-url` to the actual panel origin if
+the web server uses HTTPS or a different port, such as `http://127.0.0.1:8080`.
+Use a trusted HTTPS browser URL or the local SSH forward for HTTP. Keep that file outside Git and CI artifacts. The NAS
+stage verifies installed files, services and a login, reload and logout.
+
+Each release run checks the signature, hashes, source commits and the associated
+hosted CI attempt. It reuses passing browser evidence from that build. For an
+older build without the browser job it runs the packaged amd64 browser fixture
+locally using Docker. Use a full frontend clone for historical release tests.
+The locked 0.2.38 frontend predates the synthetic update and confirmation tests.
+It uses a pinned login fixture against the packaged application and records the
+two absent fixtures as inapplicable. The private JSON report records each environment separately.
+An incomplete or failed check keeps the release from passing acceptance.

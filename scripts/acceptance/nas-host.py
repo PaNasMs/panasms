@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -54,6 +55,29 @@ def inspect_hooks():
     return count
 
 
+def inspect_compatibility(registry, arch, version):
+    core = Path("/usr/lib/panasms/VERSION").read_text().strip()
+    require(re.fullmatch(r"\d+\.\d+\.\d+", core) and
+            re.match(re.escape(core) + r"(?:$|[~+\-])", version), "Installed core compatibility version differs")
+    operations = {"=": "eq", ">=": "ge", "<=": "le", ">": "gt", "<": "lt"}
+    for name, module in registry.items():
+        require(module["api"] == 1 and module["architecture"] in (arch, "all"),
+                "Installed module ABI mismatch: " + name)
+        for term in module["core"].split(","):
+            match = re.fullmatch(r"(>=|<=|>|<|=)?(\d+\.\d+\.\d+)", term.strip())
+            require(match, "Unknown module constraint: " + name)
+            subprocess.run(["dpkg", "--compare-versions", core, operations[match[1] or "="], match[2]],
+                           check=True)
+    helper = "/usr/lib/panasms/panasms-system-helper"
+    catalog = json.loads(subprocess.check_output([helper, "query", os.environ.get("SUDO_USER") or "root"],
+                         input=b'{"view":"module-catalog"}', timeout=60))
+    require("errors" in catalog and not any(e["repository"] == "panasms-official" for e in catalog["errors"]),
+            "Could not verify the official module catalog")
+    official = [m for m in catalog["available"] if m["repository"] == "panasms-official"]
+    require(official, "Signed official module catalog has no entries")
+    return {"core": core, "installedConstraints": len(registry), "officialCatalogEntries": len(official)}
+
+
 def inspect(expected, baseline):
     arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
     require(arch in expected["binaries"], "Unsupported installed architecture")
@@ -81,6 +105,7 @@ def inspect(expected, baseline):
         health = json.load(response)
     require(health["status"] == "ok" and health["version"] == expected["version"], "Core health mismatch")
     return {"architecture": arch, "version": expected["version"], "registeredModules": len(registry),
+            "compatibility": inspect_compatibility(registry, arch, expected["version"]),
             "routes": inspect_routes(baseline), "installedHooks": inspect_hooks(),
             "activeServices": units, "registrySha256": digest(modules / "registry.json")}
 

@@ -43,6 +43,23 @@ class ReleaseAcceptanceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "browser"):
                 run.hosted_checks(self.entry)
 
+    def test_cannot_reuse_vm_evidence_across_candidates_or_without_browser(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "pre-install.json"
+            checks = {"build": {"status": "passed", "details": {"browserPassed": False}},
+                      "disposable-vm": {"status": "passed"}}
+            run.private_report(path, {"status": "candidate-passed", "candidate": "first", "runner": run.runner_digest(), "checks": checks})
+            with self.assertRaisesRegex(ValueError, "match"):
+                run.reuse_candidate(path, "second")
+            with self.assertRaises(KeyError):
+                run.reuse_candidate(path, "first")
+            checks["browser-fixture"] = {"status": "passed"}
+            run.private_report(path, {"status": "candidate-passed", "candidate": "first", "runner": run.runner_digest(), "checks": checks})
+            self.assertEqual(run.reuse_candidate(path, "first"), checks)
+            path.chmod(0o666)
+            with self.assertRaisesRegex(ValueError, "permissions"):
+                run.reuse_candidate(path, "first")
+
     def test_bad_site_replaces_stale_success(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)

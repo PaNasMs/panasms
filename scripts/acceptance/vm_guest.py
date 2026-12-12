@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import pwd
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -123,6 +124,7 @@ def preserved(record, version):
 def prepare(uuid, version, arch):
     require(command("dpkg", "--print-architecture") == arch, "Guest architecture differs")
     WORK.mkdir(mode=0o700)
+    command("systemctl", "mask", "systemd-networkd-wait-online.service")
     command("systemctl", "stop", "panasms-update-check.timer")
     baseline = list((MEDIA / "baseline").glob("*.deb"))
     if baseline:
@@ -132,6 +134,7 @@ def prepare(uuid, version, arch):
         if deps:
             command("dpkg", "-i", *deps)
         command("panasms-maintenance", "dpkg", "-i", *core)
+        command("systemctl", "start", "panasms-agent", "panasms-core")
     old = command("dpkg-query", "-W", "-f=${Version}", PKG)
     command("dpkg", "--compare-versions", old, "lt", version)
     command("gpgv", "--keyring", "/usr/share/keyrings/panasms-updates.gpg",
@@ -155,8 +158,6 @@ def prepare(uuid, version, arch):
             "-days", "2", "-subj", "/CN=panasms.github.io", "-addext",
             "subjectAltName=DNS:panasms.github.io,DNS:github.com", "-keyout", WORK / "tls.key",
             "-out", WORK / "tls.crt")
-    with Path("/etc/hosts").open("a") as out:
-        out.write("\n127.0.0.1 panasms.github.io github.com\n")
     for unit in ("panasms-update", "panasms-update-recover", "panasms-update-check"):
         folder = Path("/etc/systemd/system") / (unit + ".service.d")
         folder.mkdir(exist_ok=True)
@@ -183,6 +184,11 @@ def scenario(uuid, stage, version):
     user = record["user"]
     preserved(record, record["old"])
     command("systemctl", "stop", "panasms-update-check.timer")
+    # cloud-init may regenerate /etc/hosts on every boot.
+    with Path("/etc/hosts").open("a") as out:
+        out.write("\n127.0.0.1 panasms.github.io github.com\n")
+    for host in ("panasms.github.io", "github.com"):
+        require(socket.gethostbyname(host) == "127.0.0.1", "Fixture mirror is not local")
     command("systemd-run", "--unit=panasms-accept-feed", sys.executable,
             str(MEDIA / "guest.py"), uuid, "serve", version, "unused")
     operation(user, "settings", {"channel": "testing", "mode": "notify", "hour": 3})
@@ -198,7 +204,14 @@ def scenario(uuid, stage, version):
         with cfg.open("x") as out:
             out.write("post-invoke=" + invoke + "\n")
         operation(user, "install")
-        wait_for((WORK / "unpacked").exists, "Candidate never reached unpack-before-configure")
+        def unpacked():
+            state = json.loads(STATE.read_text())
+            if state["id"] != checked and state["phase"] in (
+                    "failed", "complete", "recovery-required", "rolled-back"):
+                raise RuntimeError(f"Install ended before unpack hook: {state['phase']} {state.get('error', '')}")
+            return (WORK / "unpacked").exists()
+
+        wait_for(unpacked, "Candidate never reached unpack-before-configure")
         command("systemctl", "kill", "--kill-whom=main", "--signal=KILL", "panasms-update.service")
         wait_job(user, checked, "rolled-back")
         preserved(record, record["old"])

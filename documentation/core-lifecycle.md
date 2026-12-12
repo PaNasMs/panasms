@@ -5,6 +5,23 @@ separate privileged agent, which refreshes Linux permissions and validates the
 operation against current system state before executing it. Installed modules
 own their domain-specific APIs; the core owns job acceptance and tracking.
 
+## Management runtime
+
+The packaged Go system helper dispatches the core's management actions and
+queries. Its `routes` command prints the supported names and the native handlers
+in JSON. A failed operation returns its own error. The agent does not submit
+the operation to a second implementation. An enabled module can supply its own
+native service and declare the core version range it supports.
+
+Package operations and new update transactions use the native package hook and
+updater. An upgrade can retain the previous worker for recovery of a transaction
+it already owns. The distribution's Python installation and third-party software
+have separate lifecycles. Build tools and compatibility tests can use Python.
+
+The [release acceptance procedure](builds.md#release-acceptance) checks the
+installed routes, generated hooks, signed files, module compatibility and
+services alongside interruption and rollback on a disposable guest.
+
 ## API contract
 
 [OpenAPI](https://github.com/PaNasMs/backend/blob/main/api/openapi.yaml) describes

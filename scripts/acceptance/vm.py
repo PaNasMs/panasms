@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import signal
 import shlex
 import shutil
 import subprocess
@@ -39,7 +40,8 @@ def isolated(config):
 
 class Proxmox:
     def __init__(self, host, config):
-        self.ssh = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
+        self.ssh = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                    "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3"]
         if config:
             self.ssh.extend(["-F", str(config)])
         self.ssh.extend(["--", host])
@@ -67,7 +69,7 @@ class Proxmox:
 
     def start(self, vm):
         self.output("qm", "start", vm)
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + 360
         while time.monotonic() < deadline:
             try:
                 self.run("qm", "guest", "cmd", vm, "ping", stderr=subprocess.DEVNULL,
@@ -90,8 +92,10 @@ def medium(args, root):
         name = package["file"]
         require(Path(name).name == name, "Unsafe package filename")
         source = args.signed_dir / name
+        with source.open("rb") as stream:
+            source_digest = hashlib.file_digest(stream, "sha256").hexdigest()
         require(source.stat().st_size == package["size"] and
-                hashlib.file_digest(source.open("rb"), "sha256").hexdigest() == package["sha256"],
+                source_digest == package["sha256"],
                 "Package does not match manifest")
         shutil.copyfile(source, files / name)
     if args.baseline_dir:
@@ -106,24 +110,32 @@ def medium(args, root):
     return iso
 
 
-def matrix(args):
+def matrix(args, checks):
     pve = Proxmox(args.pve, args.ssh_config)
     original = read_config(pve.output("qm", "config", args.template, "--snapshot", args.snapshot))
     isolated(original)
     vm = int(pve.output("pvesh", "get", "/cluster/nextid"))
     require(vm != args.template, "A fresh guest ID is required")
     name = "panasms-accept-" + secrets.token_hex(8)
-    local_iso = f"local:iso/{name}.iso"
-    remote_iso = f"/var/lib/vz/template/iso/{name}.iso"
     with tempfile.TemporaryDirectory() as tmp:
         iso = medium(args, Path(tmp))
-        with iso.open("rb") as stream:
-            pve.run("sh", "-c", 'set -C; cat > "$1"', "sh", remote_iso, stdin=stream)
+        remote_iso = pve.output("mktemp", "--suffix=.iso",
+                                "--tmpdir=/var/lib/vz/template/iso", name + "-XXXXXXXX")
+        local_iso = "local:iso/" + Path(remote_iso).name
         try:
+            with iso.open("rb") as stream:
+                pve.run("dd", "of=" + remote_iso, "status=none", stdin=stream)
             print("Creating disconnected acceptance clone", file=sys.stderr, flush=True)
-            pve.output("qm", "clone", args.template, vm, "--snapname", args.snapshot,
-                       "--name", name, "--full", "1")
             try:
+                # A cancelled SSH client can leave qm clone running remotely. Finish the
+                # allocation before handling signals so cleanup sees its final ownership.
+                blocked = {signal.SIGINT, signal.SIGTERM}
+                old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
+                try:
+                    pve.output("qm", "clone", args.template, vm, "--snapname", args.snapshot,
+                               "--name", name, "--full", "1")
+                finally:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
                 cfg = read_config(pve.output("qm", "config", vm))
                 isolated(cfg)
                 require(cfg["name"] == name and "ide3" not in cfg, "Unexpected clone configuration")
@@ -140,22 +152,23 @@ def matrix(args):
                     return json.loads(pve.guest(vm, "python3", "/mnt/panasms-accept/guest.py",
                                                 clone_uuid, stage, args.version, args.arch))
 
-                baseline = scenario("prepare")
+                checks["baseline"] = scenario("prepare")
                 pve.output("qm", "shutdown", vm, "--timeout", "90")
                 pve.output("qm", "snapshot", vm, "acceptbaseline")
                 pve.start(vm)
-                interruption = scenario("interruption")
+                checks["interruption"] = scenario("interruption")
                 pve.output("qm", "shutdown", vm, "--timeout", "90")
                 pve.output("qm", "rollback", vm, "acceptbaseline")
                 pve.start(vm)
-                upgrade = scenario("upgrade")
-                return dict(baseline=baseline, interruption=interruption, upgrade=upgrade)
+                checks["upgrade"] = scenario("upgrade")
             finally:
-                owned = read_config(pve.output("qm", "config", vm))
-                require(owned.get("name") == name, "Refusing cleanup of unrelated VM")
-                if pve.output("qm", "status", vm) != "status: stopped":
-                    pve.output("qm", "stop", vm)
-                pve.output("qm", "destroy", vm, "--purge", "1")
+                rows = (line.split() for line in pve.output("qm", "list").splitlines())
+                if any(row[:2] == [str(vm), name] for row in rows):
+                    owned = read_config(pve.output("qm", "config", vm))
+                    require(owned.get("name") == name, "Refusing cleanup of unrelated VM")
+                    if pve.output("qm", "status", vm) != "status: stopped":
+                        pve.output("qm", "stop", vm)
+                    pve.output("qm", "destroy", vm, "--purge", "1")
         finally:
             pve.output("rm", "--", remote_iso)
 
@@ -170,4 +183,15 @@ if __name__ == "__main__":
     parser.add_argument("--baseline-dir", type=Path, help="Optional offline old core and dependency debs")
     parser.add_argument("--version", required=True)
     parser.add_argument("--arch", choices=("amd64", "arm64"), default="amd64")
-    print(json.dumps(matrix(parser.parse_args())))
+    def cancel(signum, frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, cancel)
+    args = parser.parse_args()
+    checks = {}
+    try:
+        matrix(args, checks)
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        print(json.dumps({"status": "failed", "checks": checks, "error": str(error)}))
+        raise SystemExit(1) from error
+    print(json.dumps({"status": "passed", "checks": checks}))

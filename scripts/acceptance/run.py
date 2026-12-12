@@ -1,6 +1,7 @@
 """Run coordinated release acceptance and write a private JSON report."""
 
 import argparse
+import hashlib
 import datetime
 import json
 import os
@@ -79,15 +80,45 @@ def live_environment(file):
     return env
 
 
+def runner_digest():
+    digest = hashlib.sha256()
+    for path in sorted(HERE.iterdir()):
+        if path.suffix in (".py", ".sh", ".json"):
+            digest.update(path.name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def reuse_candidate(report, identity):
+    with report.open() as stream:
+        mode = os.fstat(stream.fileno())
+        require(stat.S_ISREG(mode.st_mode) and mode.st_uid == os.getuid() and not mode.st_mode & 0o022,
+                "Untrusted candidate report owner or permissions")
+        previous = json.load(stream)
+    require(previous.get("runner") == runner_digest(), "Candidate report used a different acceptance suite")
+    require(previous.get("status") == "candidate-passed" and previous.get("candidate") == identity,
+            "Candidate report does not match this signed release")
+    checks = previous["checks"]
+    required = ["build", "disposable-vm"]
+    if not checks["build"]["details"]["browserPassed"]:
+        required.append("browser-fixture")
+    require(all(checks[name]["status"] == "passed" for name in required), "Incomplete candidate evidence")
+    return {name: checks[name] for name in required}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     release_arguments(parser)
     parser.add_argument("--site", type=Path, required=True, help="Local JSON with vm and nas settings")
     parser.add_argument("--report", type=Path, required=True)
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--candidate-only", action="store_true", help="Run the build and VM gate before installation")
+    stage.add_argument("--candidate-report", type=Path, help="Reuse a matching private pre-install report")
     args = parser.parse_args()
+    if args.candidate_report and args.candidate_report.resolve() == args.report.resolve():
+        parser.error("Use a separate output path for the installed report")
     started = datetime.datetime.now(datetime.timezone.utc).isoformat()
     result = {"version": args.version, "backend": args.backend_sha, "started": started,
-              "status": "incomplete", "checks": {}}
+              "status": "incomplete", "runner": runner_digest(), "checks": {}}
     checks = result["checks"]
     private_report(args.report, result)
 
@@ -138,36 +169,47 @@ def main():
     release = check("signed-release", signed_candidate)
     if release:
         entry = next(e for e in json.loads(args.manifest.read_text())["releases"] if e["version"] == args.version)
-        hosted = check("build", lambda: hosted_checks(entry))
-        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("PANASMS_E2E_")}
-        if hosted and not hosted["browserPassed"]:
-            def local_browser():
-                core = next(p["file"] for p in entry["packages"]["amd64"] if p["name"] == "panasms-prototype")
-                with tempfile.TemporaryDirectory() as temp:
-                    output = Path(temp) / "browser.json"
-                    frontend = Path(nas["frontend"])
-                    sha = subprocess.check_output(["git", "-C", frontend, "rev-parse", "HEAD"], text=True).strip()
-                    require(sha == release["sources"]["frontend"], "Fixture checkout differs from signed frontend")
-                    changes = subprocess.check_output(["git", "-C", frontend, "status", "--porcelain"], text=True)
-                    require(not changes.strip(), "Fixture checkout has local changes")
-                    proc = subprocess.run([sys.executable, HERE / "ci.py", "--frontend", frontend, "--package",
-                                           args.packages / core, "--report", output], env=clean_env, stdout=sys.stderr)
-                    require(proc.returncode == 0, "Local browser fixture failed")
-                    return json.loads(output.read_text())
-            check("browser-fixture", local_browser)
-        vm_args = ["--signed-dir", args.packages, "--version", args.version]
-        for key in ("pve", "template", "snapshot", "baseline-dir", "ssh-config", "arch"):
-            if key in vm:
-                vm_args.extend(["--" + key, str(vm[key])])
-        check("disposable-vm", lambda: child("vm.py", vm_args, clean_env))
-        nas_args = ["--manifest", args.manifest, "--keyring", args.keyring, "--version", args.version,
-                    "--backend-sha", args.backend_sha, "--packages", args.packages,
-                    "--ssh-target", nas["ssh-target"], "--frontend", nas["frontend"]]
-        check("physical-nas", lambda: child("nas.py", nas_args, live_environment(nas.get("credentials"))))
+        identity = hashlib.sha256(json.dumps(entry, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        result["candidate"] = identity
+        if args.candidate_report:
+            reused = check("candidate-report", lambda: reuse_candidate(args.candidate_report, identity))
+            if reused:
+                checks["candidate-report"]["details"] = {"candidate": identity}
+                checks.update(reused)
+        else:
+            hosted = check("build", lambda: hosted_checks(entry))
+            clean_env = {k: v for k, v in os.environ.items() if not k.startswith("PANASMS_E2E_")}
+            if hosted and not hosted["browserPassed"]:
+                def local_browser():
+                    core = next(p["file"] for p in entry["packages"]["amd64"] if p["name"] == "panasms-prototype")
+                    with tempfile.TemporaryDirectory() as temp:
+                        output = Path(temp) / "browser.json"
+                        frontend = Path(nas["frontend"])
+                        sha = subprocess.check_output(["git", "-C", frontend, "rev-parse", "HEAD"], text=True).strip()
+                        require(sha == release["sources"]["frontend"], "Fixture checkout differs from signed frontend")
+                        changes = subprocess.check_output(["git", "-C", frontend, "status", "--porcelain"], text=True)
+                        require(not changes.strip(), "Fixture checkout has local changes")
+                        proc = subprocess.run([sys.executable, HERE / "ci.py", "--frontend", frontend, "--package",
+                                               args.packages / core, "--report", output], env=clean_env, stdout=sys.stderr)
+                        require(proc.returncode == 0, "Local browser fixture failed")
+                        return json.loads(output.read_text())
+                check("browser-fixture", local_browser)
+            vm_args = ["--signed-dir", args.packages, "--version", args.version]
+            for key in ("pve", "template", "snapshot", "baseline-dir", "ssh-config", "arch"):
+                if key in vm:
+                    vm_args.extend(["--" + key, str(vm[key])])
+            check("disposable-vm", lambda: child("vm.py", vm_args, clean_env))
+        if not args.candidate_only:
+            nas_args = ["--manifest", args.manifest, "--keyring", args.keyring, "--version", args.version,
+                        "--backend-sha", args.backend_sha, "--packages", args.packages,
+                        "--ssh-target", nas["ssh-target"], "--frontend", nas["frontend"]]
+            check("physical-nas", lambda: child("nas.py", nas_args, live_environment(nas.get("credentials"))))
     result["status"] = "passed" if all(c["status"] == "passed" for c in checks.values()) else "failed"
+    if args.candidate_only and result["status"] == "passed":
+        result["status"] = "candidate-passed"
     private_report(args.report, result)
     print(f'{result["status"]}: {args.report}')
-    return 0 if result["status"] == "passed" else 1
+    return 0 if result["status"] in ("passed", "candidate-passed") else 1
 
 
 if __name__ == "__main__":

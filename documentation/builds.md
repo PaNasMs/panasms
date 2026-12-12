@@ -179,6 +179,12 @@ python3 scripts/acceptance/run.py --site "$SITE" --report "$REPORT" \
   --version "$VERSION" --backend-sha "$BACKEND_SHA"
 ```
 
+For a new candidate, add `--candidate-only` before installation. It verifies
+the signed build and finishes the disposable VM matrix first. After installation
+use `--candidate-report "$PRE_INSTALL_REPORT"` with a different output path.
+The final report reuses that specific candidate's results and runs the physical
+checks. A single invocation without either option exercises all stages.
+
 The site file is private JSON. For example:
 
 ```json

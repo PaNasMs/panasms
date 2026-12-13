@@ -7,6 +7,32 @@ from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "acceptance"))
 import vm
+import vm_guest
+
+
+class GuestDispatcherTest(unittest.TestCase):
+    def test_selects_dispatcher_after_package_change(self):
+        with patch.object(Path, "is_file", side_effect=[True, False]), patch.object(
+                vm_guest.subprocess, "run") as run:
+            run.return_value.stdout = "{}"
+            vm_guest.call("owner", "plan", {})
+            vm_guest.call("owner", "query", {})
+        self.assertEqual([item.args[0] for item in run.call_args_list], [
+            [sys.executable, "/usr/lib/panasms/management/main.py", "plan", "owner"],
+            [vm_guest.HELPER, "query", "owner"],
+        ])
+
+    def test_waits_until_new_package_can_answer(self):
+        with patch.object(vm_guest, "STATE") as state, patch.object(
+                vm_guest, "call") as query, patch.object(vm_guest.time, "sleep"):
+            state.read_text.side_effect = [
+                '{"id":"old","phase":"checked"}',
+                '{"id":"new","phase":"installing"}',
+                '{"id":"new","phase":"complete"}',
+            ]
+            query.return_value = {"busy": False, "state": {"id": "new", "phase": "complete"}}
+            self.assertEqual(vm_guest.wait_job("owner", "old", "complete"), "new")
+            query.assert_called_once_with("owner", "query", {"view": "system-updates"})
 
 
 class VMIsolationTest(unittest.TestCase):

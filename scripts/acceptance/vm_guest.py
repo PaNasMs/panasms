@@ -75,7 +75,9 @@ def package_status():
 
 
 def call(user, mode, request):
-    p = subprocess.run([HELPER, mode, user], input=json.dumps(request), text=True,
+    legacy = Path("/usr/lib/panasms/management/main.py")
+    dispatcher = [sys.executable, str(legacy)] if legacy.is_file() else [HELPER]
+    p = subprocess.run([*dispatcher, mode, user], input=json.dumps(request), text=True,
                        stdout=subprocess.PIPE, check=True, timeout=30)
     value = json.loads(p.stdout)
     require("error" not in value, value.get("error"))
@@ -99,6 +101,11 @@ def wait_for(predicate, failure):
 
 def wait_job(user, previous, phase):
     def completed():
+        # Package replacement can remove the running version's dispatcher.
+        state = json.loads(STATE.read_text())
+        if state["id"] == previous or state["phase"] not in (
+                "checked", "complete", "rolled-back", "failed", "recovery-required"):
+            return False
         q = call(user, "query", {"view": "system-updates"})
         s = q["state"]
         if q["busy"] or s["id"] == previous:

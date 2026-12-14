@@ -161,9 +161,11 @@ successful checks; do not use it for tests or architecture builds.
 ## Release acceptance
 
 The shared build runs the Go contract, PAM, race and frontend unit suites on
-amd64 and arm64. Its browser job uses the packaged application and a disposable
-local PAM account. Synthetic browser cases cover rejected operations and update
-screens in English, Russian and Ukrainian. Read the job report before reproducing
+amd64 and arm64. Its browser job uses the packaged application and disposable
+PAM accounts for an administrator and a member. Synthetic browser cases cover
+role-specific navigation, keyboard use, menu heading contrast, rejected operations
+and update screens in English, Russian and Ukrainian. See the
+[product acceptance matrix](acceptance.md) for additional checks and limits. Read the job report before reproducing
 a failure. Keep authenticated NAS browser artifacts on the acceptance host.
 
 After installing a signed Testing candidate, run the following command on the
@@ -229,5 +231,5 @@ older build without the browser job it runs the packaged amd64 browser fixture
 locally using Docker. Use a full frontend clone for historical release tests.
 The locked 0.2.38 frontend predates the synthetic update and confirmation tests.
 It uses a pinned login fixture against the packaged application and records the
-two absent fixtures as inapplicable. The private JSON report records each environment separately.
+newer checks as inapplicable. The private JSON report records each environment separately.
 An incomplete or failed check keeps the release from passing acceptance.

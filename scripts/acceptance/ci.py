@@ -91,8 +91,9 @@ def wait_for_url(url, alive, version=None):
 @contextlib.contextmanager
 def packaged_server(package, temp, version):
     password = secrets.token_urlsafe(32)
+    member_password = secrets.token_urlsafe(32)
     credentials = temp / "credentials"
-    credentials.write_text(f"acceptance:{password}\n")
+    credentials.write_text(f"acceptance:{password}\nmember:{member_password}\n")
     credentials.chmod(0o600)
     script = Path(__file__).with_name("ci-container.sh").resolve()
     container = "panasms-acceptance-" + secrets.token_hex(8)
@@ -110,7 +111,7 @@ def packaged_server(package, temp, version):
         def alive():
             return output("docker", "inspect", "-f", "{{.State.Running}}", container) == "true"
         wait_for_url(url + "/api/v1/health", alive, version=version)
-        yield url, password
+        yield url, password, member_password
     finally:
         subprocess.run(["docker", "rm", "-f", container], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
@@ -123,7 +124,15 @@ def vite(frontend, temp):
     launcher = """
         import {createServer} from 'vite';
         import {writeFileSync} from 'node:fs';
-        const s = await createServer({server: {host:'127.0.0.1', port:0}});
+        const s = await createServer({
+            server: {host:'127.0.0.1', port:0},
+            plugins: [{name:'isolate-fixtures', configureServer(server) {
+                server.middlewares.use('/api', (_, response) => {
+                    response.statusCode = 503;
+                    response.end();
+                });
+            }}],
+        });
         await s.listen();
         writeFileSync(process.argv[1], 'http://127.0.0.1:' + s.httpServer.address().port);
     """
@@ -169,25 +178,34 @@ def main():
             report["package_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
         report["frontend"] = output("git", "-C", str(frontend), "rev-parse", "HEAD")
         env = os.environ.copy()
-        for key in ("PANASMS_E2E_URL", "PANASMS_E2E_USERNAME", "PANASMS_E2E_PASSWORD"):
+        for key in ("PANASMS_E2E_URL", "PANASMS_E2E_USERNAME", "PANASMS_E2E_PASSWORD", "PANASMS_MEMBER_PASSWORD"):
             env.pop(key, None)
         with tempfile.TemporaryDirectory(prefix="panasms-acceptance-") as directory:
             temp = Path(directory)
             workspace, harness = browser_harness(frontend, report["frontend"], temp)
             report["login_harness"] = harness
-            with packaged_server(package, temp, report["version"]) as (url, password):
+            roles = ["node", str(Path(__file__).with_name("roles.mjs").resolve()), str(frontend)]
+            with packaged_server(package, temp, report["version"]) as (url, password, member_password):
                 login_env = dict(env, PANASMS_E2E_URL=url, PANASMS_E2E_USERNAME="acceptance",
                                  PANASMS_E2E_PASSWORD=password)
                 check("local PAM login, authenticated reload and logout",
                       ["npm", "run", "test:e2e", "--", "--reporter=list"], workspace, login_env)
+                if report["frontend"] not in HISTORICAL_HARNESSES:
+                    check("PAM member and administrator access",
+                          roles + ["pam"],
+                          frontend, dict(login_env, PANASMS_MEMBER_PASSWORD=member_password))
             if args.trace_dir:
                 env["PANASMS_FIXTURE_TRACE_DIR"] = str(args.trace_dir.resolve())
             if report["frontend"] in HISTORICAL_HARNESSES:
-                for suite, _ in SUITES:
+                for suite in ["PAM member and administrator access", "synthetic role, keyboard and contrast matrix",
+                              *(name for name, _ in SUITES)]:
                     report["checks"].append({"name": suite, "status": "not-applicable",
                                              "reason": "The locked frontend predates this fixture"})
             else:
                 with vite(frontend, temp) as url:
+                    check("synthetic role, keyboard and contrast matrix",
+                          roles + ["fixture"],
+                          frontend, dict(env, FRONTEND_TEST_URL=url))
                     for suite, variable in SUITES:
                         check(suite, ["node", f"tests/{suite}-browser.mjs"], frontend,
                               dict(env, **{variable: url}))

@@ -38,6 +38,10 @@ __pycache__/
 /scripts/acceptance/*
 !/scripts/acceptance/*.py
 !/scripts/acceptance/ci-container.sh
+!/scripts/acceptance/file-drop.sh
+!/scripts/acceptance/keyboard.mjs
+!/scripts/acceptance/roles.mjs
+!/scripts/acceptance/zoom.mjs
 !/scripts/acceptance/nas-routes.json
 
 !/integrations/

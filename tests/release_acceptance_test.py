@@ -12,6 +12,14 @@ import run
 
 
 class ReleaseAcceptanceTest(unittest.TestCase):
+    def test_browser_fixture_changes_invalidate_candidate(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(run, "HERE", Path(directory)):
+            script = Path(directory) / "roles.mjs"
+            script.write_text("first")
+            before = run.runner_digest()
+            script.write_text("second")
+            self.assertNotEqual(run.runner_digest(), before)
+
     def setUp(self):
         self.entry = {"run": "https://github.com/PaNasMs/backend/actions/runs/123",
                       "channel": "testing", "tag": "testing-123-2", "sources": {"backend": {"commit": "abc"}}}

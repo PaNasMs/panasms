@@ -83,7 +83,7 @@ def live_environment(file):
 def runner_digest():
     digest = hashlib.sha256()
     for path in sorted(HERE.iterdir()):
-        if path.suffix in (".py", ".sh", ".json"):
+        if path.suffix in (".py", ".sh", ".json", ".mjs"):
             digest.update(path.name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
 

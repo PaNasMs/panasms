@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { tabTo } from './keyboard.mjs'
+
 const root = resolve(process.argv[2] ?? 'frontend')
 const require = createRequire(resolve(root, 'package.json'))
 const { chromium, expect } = require('@playwright/test')
@@ -32,13 +34,20 @@ async function exercise(zoom, textSize) {
     assert.deepEqual(await page.evaluate(() => [innerWidth, devicePixelRatio]), [1280 / zoom, zoom])
     if (textSize === 2) await page.addStyleTag({ content: 'html { font-size: 32px !important }' })
     await expect(page.locator('html')).toHaveCSS('font-size', 16 * textSize + 'px')
-    await open.press('Enter')
+    await tabTo(page, open)
+    await expect(open).toBeFocused()
+    await page.keyboard.press('Enter')
     const dialog = page.getByRole('dialog', { name: 'Example settings' })
     await expect(dialog).toBeVisible()
     const field = dialog.getByRole('textbox', { name: 'Name' })
-    await field.focus()
-    await expect(field).toBeInViewport()
-    for (const control of [dialog.locator('.close-icon'), dialog.getByRole('button', { name: 'Save' }), dialog.getByRole('button', { name: 'Cancel' })]) {
+    for (const control of [
+      field,
+      dialog.getByRole('button', { name: 'Cancel' }),
+      dialog.getByRole('button', { name: 'Save' }),
+      dialog.locator('.close-icon'),
+    ]) {
+      await tabTo(page, control)
+      await expect(control).toBeFocused()
       await expect(control).toBeInViewport({ ratio: 1 })
     }
     assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1))

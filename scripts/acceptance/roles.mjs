@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 
+import { tabTo } from './keyboard.mjs'
+
 const root = resolve(process.argv[2] ?? 'frontend')
 const require = createRequire(resolve(root, 'package.json'))
 const { chromium, expect } = require('@playwright/test')
@@ -43,16 +45,20 @@ async function check(browser, role, language, theme) {
   await expect(html).toHaveAttribute('data-theme', theme.split('-')[0])
   await expect(html).toHaveAttribute('data-surface', theme.endsWith('glass') ? 'glass' : 'solid')
   const skip = page.locator('.skip-link')
-  await expect(skip).toHaveAccessibleName(/\S/)
-  await skip.press('Enter')
-  await expect(page.getByRole('main')).toBeFocused()
   for (const width of [320, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 800 })
     await expect(page.locator('.phone-dock')).toHaveCount(width < 640 ? 1 : 0)
+    await expect(skip).toHaveAccessibleName(/\S/)
+    await tabTo(page, skip, 'Shift+Tab')
+    await expect(skip).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('main')).toBeFocused()
     const trigger = page.locator('.app-launcher:visible')
     const menu = page.locator('.app-launcher-menu:visible')
     await expect(trigger).toHaveAccessibleName(/\S/)
-    await trigger.press('Enter')
+    await tabTo(page, trigger, width < 640 ? 'Tab' : 'Shift+Tab')
+    await expect(trigger).toBeFocused()
+    await page.keyboard.press('Enter')
     await expect(menu).toBeVisible()
     await expect(menu.locator('a[href="/users"]')).toHaveCount(role === 'admin' ? 1 : 0)
     await expect(menu.getByRole('heading')).toHaveAccessibleName(/\S/)

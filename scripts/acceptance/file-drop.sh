@@ -42,12 +42,14 @@ test "$(stat -c '%s:%u:%g:%a' 'inbox/report (1).bin')" = "$size:10001:10001:644"
 read -r digest _ < <(sha256sum source)
 printf '%s  %s\n' "$digest" 'inbox/report (1).bin' | sha256sum -c -
 echo "PASS $size bytes and existing destination preserved"
+find inbox -mindepth 1 -print0 | sort -z > before
 for announced in 4 6; do
     if printf bytes | /writer write "$PWD/inbox" report.bin "$announced" 2>/dev/null; then
         echo 'Writer accepted a size mismatch' >&2
         exit 1
     fi
-    test ! -e 'inbox/report (2).bin'
+    find inbox -mindepth 1 -print0 | sort -z > after
+    test "$(sha256sum <before)" = "$(sha256sum <after)"
 done
 test "$(cat inbox/report.bin)" = 10001
 printf '%s  %s\n' "$digest" 'inbox/report (1).bin' | sha256sum -c -

@@ -1,0 +1,118 @@
+{
+  "title": "PaNasMs",
+  "config": {
+    "flow_title": "PaNasMs ({host})",
+    "step": {
+      "user": {
+        "data": {
+          "host": "NAS hostname or IP address",
+          "pairing_code": "Pairing code"
+        },
+        "description": "Paste the pairing code from PaNasMs. Only grant the controls you need."
+      },
+      "reauth_confirm": {
+        "data": {
+          "host": "NAS hostname or IP address",
+          "pairing_code": "Pairing code"
+        },
+        "description": "Create a new pairing code on the same NAS and enter it here."
+      },
+      "reconfigure": {
+        "data": {
+          "host": "NAS hostname or IP address",
+          "pairing_code": "Pairing code"
+        },
+        "description": "Enter the new address and a pairing code for this NAS."
+      }
+    },
+    "error": {
+      "invalid_host": "Enter a hostname or IP address without a port or protocol.",
+      "invalid_auth": "Check the pairing code and the NAS certificate.",
+      "cannot_connect": "Cannot reach PaNasMs. Check the address and network connection."
+    },
+    "abort": {
+      "invalid_discovery": "The discovery record is incomplete.",
+      "wrong_device": "The selected NAS has a different identity.",
+      "already_configured": "This NAS is already connected.",
+      "reauth_successful": "The NAS is connected again.",
+      "reconfigure_successful": "The NAS settings were updated."
+    }
+  },
+  "exceptions": {
+    "not_permitted": {
+      "message": "This control is unavailable. Check the connection and permissions."
+    },
+    "rejected": {
+      "message": "The NAS rejected the command. Check permissions and NAS status."
+    },
+    "unknown_result": {
+      "message": "The result is unknown. Check the NAS before trying again."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "cpu": {
+        "name": "CPU usage"
+      },
+      "memory": {
+        "name": "Memory usage"
+      },
+      "systemfree": {
+        "name": "Free system space"
+      },
+      "temperature": {
+        "name": "System temperature"
+      },
+      "fan": {
+        "name": "Fan speed"
+      },
+      "received": {
+        "name": "Receive rate"
+      },
+      "sent": {
+        "name": "Send rate"
+      },
+      "activetasks": {
+        "name": "Active tasks"
+      },
+      "raiddegraded": {
+        "name": "Degraded RAID arrays"
+      },
+      "diskwarnings": {
+        "name": "Disk warnings"
+      },
+      "disktemperature": {
+        "name": "Highest disk temperature"
+      },
+      "storagetotal": {
+        "name": "Total storage"
+      },
+      "storagefree": {
+        "name": "Free storage"
+      },
+      "coolingprofile": {
+        "name": "Cooling profile"
+      }
+    },
+    "button": {
+      "reboot": {
+        "name": "Restart NAS"
+      },
+      "poweroff": {
+        "name": "Shut down NAS"
+      },
+      "quiet": {
+        "name": "Use quiet cooling"
+      },
+      "balanced": {
+        "name": "Use balanced cooling"
+      },
+      "performance": {
+        "name": "Use performance cooling"
+      },
+      "backup": {
+        "name": "Start backup"
+      }
+    }
+  }
+}

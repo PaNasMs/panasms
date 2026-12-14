@@ -39,3 +39,7 @@ __pycache__/
 !/scripts/acceptance/*.py
 !/scripts/acceptance/ci-container.sh
 !/scripts/acceptance/nas-routes.json
+
+!/integrations/
+/integrations/*
+!/integrations/home-assistant/

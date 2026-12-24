@@ -243,8 +243,11 @@ explicit grants to other modules. Existing legacy grants migrate without relinki
 
 Core 0.2.19 adds the reviewed `github-repositories` capability for `cloud-sync`,
 using the existing GitHub OAuth app with `repo`. This scope includes read/write
-access to private repositories; Cloud Sync only performs read operations and
-never pushes. Existing identity links require explicit additional consent. The
+access to private repositories. Cloud Sync downloads backups by default.
+Starting in 0.1.53, an administrator can enable auto-push for the checked-out
+branch of an individual task. This publishes edits and deletions to tracked
+files, including changes made through Drive. New files stay local.
+Existing identity links require explicit additional consent. The
 core verifies the GitHub numeric identity and granted scope before saving tokens.
 
 GitHub OAuth tokens can have no provider expiration. The encrypted account

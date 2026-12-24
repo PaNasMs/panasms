@@ -85,7 +85,10 @@ stores that authorization separately from module permissions. A module installed
 later can receive a local grant without another provider redirect if matching
 permissions are already available. Missing capabilities require new provider
 consent; installation never silently grants access. GitHub repository backups require the separate `github-repositories` grant
-with `repo`. That OAuth permission includes writes, but Cloud Sync only reads. New providers remain disabled until configured.
+with `repo`. That OAuth permission includes writes. Cloud Sync downloads backups
+by default. An administrator can [enable auto-push](external-grants.md#github-repository-backups)
+for the checked-out branch of a task to publish edits and deletions to tracked
+files. New providers remain disabled until configured.
 
 ## Ownership and authentication
 
